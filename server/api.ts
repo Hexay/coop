@@ -46,6 +46,7 @@ import {
   type SerializableError,
 } from './utils/errors.js';
 import { safePick } from './utils/misc.js';
+import { skipSessionForApiKeyRequests } from './utils/skipSessionForApiKeyRequests.js';
 import {
   isNonEmptyArray,
   type NonEmptyArray,
@@ -94,23 +95,25 @@ export default async function makeApiServer(deps: Dependencies) {
    */
   const sessionStoreInstance = new sessionStore({ pool: KyselyPgPool });
   app.use(
-    session({
-      secret: process.env.SESSION_SECRET!,
-      store: sessionStoreInstance,
-      cookie: {
-        secure: process.env.NODE_ENV === 'production',
-        httpOnly: true,
-        sameSite: 'lax',
-        // 30 Days in milliseconds
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      },
-      resave: false,
-      saveUninitialized: false,
-      proxy: true,
-    }),
+    skipSessionForApiKeyRequests(
+      session({
+        secret: process.env.SESSION_SECRET!,
+        store: sessionStoreInstance,
+        cookie: {
+          secure: process.env.NODE_ENV === 'production',
+          httpOnly: true,
+          sameSite: 'lax',
+          // 30 Days in milliseconds
+          maxAge: 30 * 24 * 60 * 60 * 1000,
+        },
+        resave: false,
+        saveUninitialized: false,
+        proxy: true,
+      }),
+    ),
   );
-  app.use(passport.initialize());
-  app.use(passport.session());
+  app.use(skipSessionForApiKeyRequests(passport.initialize()));
+  app.use(skipSessionForApiKeyRequests(passport.session()));
 
   // Shared signon/logout verify: bind the user lookup to the org named in the
   // callback path so an assertion authenticating one org can never resolve a

@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 
 import createOrg from '../../test/fixtureHelpers/createOrg.js';
 import { makeTransactionalTestWithFixture } from '../../test/harness/transactionalTest.js';
+import { LAST_USED_AT_WRITE_INTERVAL_MS } from './apiKeyService.js';
 
 describe('ApiKeyService database behavior', () => {
   const testWithOrgs = makeTransactionalTestWithFixture(async ({ deps }) => {
@@ -124,6 +125,30 @@ describe('ApiKeyService database behavior', () => {
       ).toMatchObject({
         lastUsedAt: null,
       });
+    },
+  );
+
+  testWithOrgs(
+    'writes last-used time at most once per interval',
+    async ({ deps, orgA }) => {
+      const firstUse = new Date('2026-01-02T03:04:05.000Z');
+      const lastUsedAt = async () =>
+        (await deps.ApiKeyService.getActiveApiKeyForOrg(orgA.org.id))
+          ?.lastUsedAt;
+
+      vi.setSystemTime(firstUse);
+      await deps.ApiKeyService.validateApiKey(orgA.apiKey);
+
+      vi.setSystemTime(firstUse.getTime() + LAST_USED_AT_WRITE_INTERVAL_MS - 1);
+      await deps.ApiKeyService.validateApiKey(orgA.apiKey);
+      expect(await lastUsedAt()).toEqual(firstUse);
+
+      const later = new Date(
+        firstUse.getTime() + LAST_USED_AT_WRITE_INTERVAL_MS,
+      );
+      vi.setSystemTime(later);
+      await deps.ApiKeyService.validateApiKey(orgA.apiKey);
+      expect(await lastUsedAt()).toEqual(later);
     },
   );
 

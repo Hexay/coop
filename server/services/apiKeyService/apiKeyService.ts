@@ -9,6 +9,8 @@ import { API_KEY_PERMISSIONS } from './permissions.js';
 
 type ApiKeyRow = Selectable<ApiKeyServicePg['public.api_keys']>;
 
+export const LAST_USED_AT_WRITE_INTERVAL_MS = 60_000;
+
 export interface ApiKeyMetadata {
   name: string;
   description: string;
@@ -197,7 +199,7 @@ class ApiKeyService {
 
     const result = await this.db
       .selectFrom('public.api_keys')
-      .select(['org_id', 'permissions'])
+      .select(['org_id', 'permissions', 'last_used_at'])
       .where('key_hash', '=', keyHash)
       .where('is_active', '=', true)
       .executeTakeFirst();
@@ -206,12 +208,20 @@ class ApiKeyService {
       return null;
     }
 
-    // Update last used timestamp
-    await this.db
-      .updateTable('public.api_keys')
-      .set({ last_used_at: new Date() })
-      .where('key_hash', '=', keyHash)
-      .execute();
+    // Every request would otherwise write the same hot row; the UI only
+    // shows the date.
+    const now = new Date();
+    if (
+      result.last_used_at === null ||
+      now.getTime() - result.last_used_at.getTime() >=
+        LAST_USED_AT_WRITE_INTERVAL_MS
+    ) {
+      await this.db
+        .updateTable('public.api_keys')
+        .set({ last_used_at: now })
+        .where('key_hash', '=', keyHash)
+        .execute();
+    }
 
     return { orgId: result.org_id, permissions: result.permissions };
   }

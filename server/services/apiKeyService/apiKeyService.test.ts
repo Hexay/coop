@@ -7,7 +7,9 @@ import {
   type MockPgExecute,
 } from '../../test/stubs/KyselyPg.js';
 import { type CombinedPg } from '../combinedDbTypes.js';
-import ApiKeyService from './apiKeyService.js';
+import ApiKeyService, {
+  LAST_USED_AT_WRITE_INTERVAL_MS,
+} from './apiKeyService.js';
 
 describe('ApiKeyService', () => {
   const orgId = 'org-1234';
@@ -148,7 +150,9 @@ describe('ApiKeyService', () => {
   it('validates a key by its hash and updates last-used time', async () => {
     query
       .mockResolvedValueOnce({
-        rows: [{ org_id: orgId, permissions: row.permissions }],
+        rows: [
+          { org_id: orgId, permissions: row.permissions, last_used_at: null },
+        ],
         command: 'SELECT',
         rowCount: 1,
       })
@@ -164,6 +168,48 @@ describe('ApiKeyService', () => {
     expect(query.mock.calls[0][0].parameters).toEqual([hash, true]);
     expect(query.mock.calls[1][0].sql).toContain('update "public"."api_keys"');
     expect(query.mock.calls[1][0].parameters).toEqual([expect.any(Date), hash]);
+  });
+
+  it('skips the last-used write when the key was used within the interval', async () => {
+    query.mockResolvedValueOnce({
+      rows: [
+        {
+          org_id: orgId,
+          permissions: row.permissions,
+          last_used_at: new Date(
+            Date.now() - LAST_USED_AT_WRITE_INTERVAL_MS / 2,
+          ),
+        },
+      ],
+      command: 'SELECT',
+      rowCount: 1,
+    });
+
+    expect(await sut.validateApiKey('test-key')).toEqual({
+      orgId,
+      permissions: row.permissions,
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates last-used time once the interval has passed', async () => {
+    query
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            org_id: orgId,
+            permissions: row.permissions,
+            last_used_at: new Date(Date.now() - LAST_USED_AT_WRITE_INTERVAL_MS),
+          },
+        ],
+        command: 'SELECT',
+        rowCount: 1,
+      })
+      .mockResolvedValueOnce({ rows: [], command: 'UPDATE', rowCount: 1 });
+
+    await sut.validateApiKey('test-key');
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1][0].sql).toContain('update "public"."api_keys"');
   });
 
   it('does not update last-used time for an invalid key', async () => {
