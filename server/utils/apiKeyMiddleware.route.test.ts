@@ -3,6 +3,7 @@ import { uid } from 'uid';
 import { vi } from 'vitest';
 
 import createOrg from '../test/fixtureHelpers/createOrg.js';
+import createUser from '../test/fixtureHelpers/createUser.js';
 import { makeTransactionalTestWithFixture } from '../test/harness/transactionalTest.js';
 
 // Drives a real API-key-protected route through the app's error handler, so
@@ -60,6 +61,30 @@ describe('API key middleware through the HTTP stack (#676)', () => {
         .set('x-api-key', 'not-a-real-key')
         .send({ items: [] });
       expect(res.status).toBe(401);
+    },
+  );
+
+  testWithFixture(
+    'still logs in through GraphQL when an API key header is sent',
+    async ({ request, deps }) => {
+      const { org } = await createOrg(deps);
+      const password = 'Api-key-login-test-password-123!';
+      const { user } = await createUser(deps.KyselyPg, org.id, {
+        approvedByAdmin: true,
+        loginMethods: ['password'],
+        password,
+      });
+      const res = await request
+        .post('/api/v1/graphql')
+        .set('x-api-key', 'any-key')
+        .send({
+          query: `mutation Login($input: LoginInput!) {
+            login(input: $input) { __typename }
+          }`,
+          variables: { input: { email: user.email, password } },
+        });
+      expect(res.body.data?.login.__typename).toBe('LoginSuccessResponse');
+      expect(res.headers['set-cookie']).toBeDefined();
     },
   );
 
